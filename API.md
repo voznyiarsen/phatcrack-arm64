@@ -10,7 +10,44 @@
 
 ## 1. Authentication
 
-All state-changing endpoints require an authenticated session. Login sets a session cookie; subsequent requests must include that cookie (e.g. `curl -b cookies.txt -c cookies.txt`).
+Phatcrack supports **two** authentication methods:
+
+### Method A: Session Cookie (login-based)
+
+Log in with username/password to get a session cookie, then reuse it on subsequent requests.
+
+```bash
+# Login — saves session cookie
+curl -c cookies.txt -X POST https://phatcrack.nibble.internal/api/v1/auth/login/credentials \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"changeme"}'
+
+# Use the cookie on subsequent requests
+curl -b cookies.txt https://phatcrack.nibble.internal/api/v1/listfiles/all
+```
+
+- Session timeout: **30 minutes idle** / **4 hours max lifetime**
+- Works for all user endpoints (projects, listfiles, attacks, etc.)
+
+### Method B: API Key / Bearer Token (service account — best for automation)
+
+An admin creates a service account, which returns an API key. Use it as a `Bearer` token on every request — no session cookie, no session expiry:
+
+```bash
+# 1. Admin creates a service account
+curl -b admin-cookies.txt -X POST https://phatcrack.nibble.internal/api/v1/admin/user/create-service-account \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"my-bot","roles":["service_account"]}'
+# Response: { "id": "...", "username": "my-bot", "api_key": "pk_..." }
+
+# 2. Use the API key as a Bearer token
+curl -H "Authorization: Bearer pk_..." \
+  https://phatcrack.nibble.internal/api/v1/listfiles/all
+```
+
+- The account must have the `service_account` role (enforced by middleware)
+- Service accounts are `mfa_exempt` — no MFA required
+- Stateless per-request auth; ideal for long-running bots/scripts
 
 ### `GET /auth/ping`
 Auth health check. Returns `"pong auth"`.
@@ -625,7 +662,9 @@ Errors return standard HTTP status codes with a JSON or plain-text body. Common 
 
 ## 18. Example: Automated Listfile Upload
 
-Log in, then upload a wordlist via `curl`:
+You can authenticate either with a **session cookie** (Method A) or a **service account API key** (Method B). Method B is preferred for long-running scripts since there's no session expiry.
+
+### Option A: Session cookie
 
 ```bash
 BASE="https://phatcrack.nibble.internal"
@@ -643,18 +682,30 @@ curl -b cookies.txt -X POST "$BASE/api/v1/listfiles/upload" \
   -F "file-line-count=$(wc -l < /path/to/rockyou.txt)"
 ```
 
-Python (`requests`):
+### Option B: Service account API key (recommended for automation)
+
+```bash
+BASE="https://phatcrack.nibble.internal"
+API_KEY="pk_..."  # obtained from admin/user/create-service-account
+
+# Upload a wordlist — no login needed
+curl -H "Authorization: Bearer $API_KEY" -X POST "$BASE/api/v1/listfiles/upload" \
+  -F "file=@/path/to/rockyou.txt" \
+  -F "file-type=Wordlist" \
+  -F "file-name=rockyou.txt" \
+  -F "file-line-count=$(wc -l < /path/to/rockyou.txt)"
+```
+
+Python (`requests`) with API key:
 
 ```python
 import requests
 
 BASE = "https://phatcrack.nibble.internal"
+API_KEY = "pk_..."  # from admin/user/create-service-account
 s = requests.Session()
 s.verify = "/path/to/router-lan.crt"  # your LAN CA
-
-# Login
-s.post(f"{BASE}/api/v1/auth/login/credentials",
-       json={"username": "admin", "password": "changeme"})
+s.headers.update({"Authorization": f"Bearer {API_KEY}"})
 
 # Upload
 with open("/path/to/wordlist.txt", "rb") as f:
