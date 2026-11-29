@@ -1,0 +1,19 @@
+# Phatcrack frontend Caddyfile.
+# Served plain HTTP on :80 — TLS is terminated upstream by tls-gateway (mTLS
+# from the router). Caddy routes:
+#   /api/*            -> phatcrack-api:3000
+#   /agent-assets/*   -> phatcrack-agent-server:80
+#   everything else   -> the Vue SPA (static files in /srv)
+:80 {
+    handle /agent-assets/* {
+        reverse_proxy http://phatcrack-agent-server:80
+    }
+    handle /api/* {
+        reverse_proxy http://phatcrack-api:3000
+    }
+    handle {
+        root * /srv
+        try_files {path} /index.html
+        file_server
+    }
+}

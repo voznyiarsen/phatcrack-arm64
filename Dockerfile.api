@@ -1,40 +1,35 @@
-# This Dockerfile is for building the API server
+# syntax=docker/dockerfile:1
+# Build phatcrack-api natively for arm64 (upstream image is amd64-only).
+# Multi-stage: compile the Go binary, then run on debian:stable-slim with
+# the arm64 hashcat package (hashcat is exec'd at runtime for hash
+# identification/normalisation).
+ARG PHATCRACK_VERSION=v0.7.0
 
-# Builder
-FROM golang:1.26 AS builder
+FROM golang:1.24 AS builder
+WORKDIR /src
+# Module manifests first (layer caching). Each go.mod has its own
+# `replace github.com/lachlan2k/phatcrack/common => ../common`.
+COPY common/go.mod common/go.sum ./common/
+COPY api/go.mod api/go.sum ./api/
+WORKDIR /src/api
+RUN go mod download
+# Full source.
+WORKDIR /src
+COPY common common
+COPY api api
+WORKDIR /src/api
+ARG PHATCRACK_VERSION
+RUN CGO_ENABLED=0 GOOS=linux go build \
+    -ldflags="-X github.com/lachlan2k/phatcrack/api/internal/version.version=${PHATCRACK_VERSION}" \
+    -o phatcrack-api main.go
 
-WORKDIR /opt/
-
-RUN wget https://github.com/hashcat/hashcat/releases/download/v6.2.6/hashcat-6.2.6.7z -q -O hashcat.7z
-RUN apt update -y
-RUN apt install -y p7zip-full
-RUN 7z x hashcat.7z
-
-# Before copying all the source, first copy the dependency files
-# This lets us download these and cache the downloads
-COPY api/go.mod api/go.sum /app/api/
-COPY common/go.mod common/go.sum /app/common/
-
-WORKDIR /app/common
-RUN go mod download -x
-
-WORKDIR /app/api
-RUN go mod download -x
-
-# Now copy over the source code
-COPY common /app/common/
-COPY api /app/api/
-COPY .git /app/.git/
-
-RUN bash build.sh
-
-# Runtime
-FROM redhat/ubi9-minimal AS runtime
-
+FROM debian:stable-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        hashcat ca-certificates wget \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-COPY --from=builder /app/api/phatcrack-api .
-COPY --from=builder /opt/hashcat-6.2.6 /opt/hashcat/
-RUN chmod 777 /opt/hashcat/
-
-ENV HC_PATH=/opt/hashcat/hashcat.bin
-ENTRYPOINT [ "/app/phatcrack-api" ]
+COPY --from=builder /src/api/phatcrack-api .
+ENV HC_PATH=/usr/bin/hashcat
+ENV PORT=3000
+EXPOSE 3000
+ENTRYPOINT ["/app/phatcrack-api"]

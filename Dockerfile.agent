@@ -1,31 +1,47 @@
-# This Dockerfile builds and serves the agent
-FROM golang:1.26 AS builder
+# syntax=docker/dockerfile:1
+# Build phatcrack-agent-server natively for arm64: the Go agent binary
+# (linux + windows) compiled and served by Caddy at /agent-assets/ for worker
+# enrolment, along with the install.sh script and hashcat binaries.
+ARG PHATCRACK_VERSION=v0.7.0
+ARG HASHCAT_VERSION=6.2.6
 
-
-COPY agent /app/agent
-COPY common /app/common
-COPY .git /app/.git
-
-WORKDIR /app/common
-RUN go mod download -x
-
-WORKDIR /app/agent
-RUN bash build.sh linux
-RUN bash build.sh windows
+FROM golang:1.24 AS builder
+WORKDIR /src
+# Module manifests first (layer caching). agent/go.mod has its own
+# `replace github.com/lachlan2k/phatcrack/common => ../common`.
+COPY common/go.mod common/go.sum ./common/
+COPY agent/go.mod agent/go.sum ./agent/
+WORKDIR /src/agent
+RUN go mod download
+# Full source.
+WORKDIR /src
+COPY common common
+COPY agent agent
+WORKDIR /src/agent
+ARG PHATCRACK_VERSION
+# Build linux agent binary.
+RUN CGO_ENABLED=0 GOOS=linux go build \
+    -ldflags="-X github.com/lachlan2k/phatcrack/agent/internal/version.version=${PHATCRACK_VERSION}" \
+    -o phatcrack-agent main.go
+# Build windows agent binary.
+RUN CGO_ENABLED=0 GOOS=windows go build \
+    -ldflags="-X github.com/lachlan2k/phatcrack/agent/internal/version.version=${PHATCRACK_VERSION}" \
+    -o phatcrack-agent.exe main.go
 
 FROM caddy:2-alpine
-ENV HASHCAT_VERSION=6.2.6
-
+ARG HASHCAT_VERSION
 WORKDIR /usr/share/caddy
-RUN rm index.html
+RUN rm -f index.html
 WORKDIR /usr/share/caddy/agent-assets
-RUN wget -O hashcat.7z https://github.com/hashcat/hashcat/releases/download/v$HASHCAT_VERSION/hashcat-$HASHCAT_VERSION.7z \ 
-    && apk add --update --no-cache p7zip                                                                                  \
-    && 7z x hashcat.7z                                                                                                    \
-    && tar czvf hashcat.tar.gz hashcat-$HASHCAT_VERSION                                                                    \
-    && rm -r hashcat.7z hashcat-$HASHCAT_VERSION
-
-COPY agent/install.sh install.sh    
-
-COPY --from=builder /app/agent/phatcrack-agent.exe /usr/share/caddy/agent-assets/phatcrack-agent.exe
-COPY --from=builder /app/agent/phatcrack-agent /usr/share/caddy/agent-assets/phatcrack-agent
+# Download and package hashcat binaries for agents that don't have it installed.
+RUN wget -q -O hashcat.7z "https://github.com/hashcat/hashcat/releases/download/v${HASHCAT_VERSION}/hashcat-${HASHCAT_VERSION}.7z" \
+    && apk add --update --no-cache p7zip \
+    && 7z x hashcat.7z \
+    && tar czvf hashcat.tar.gz "hashcat-${HASHCAT_VERSION}" \
+    && rm -r hashcat.7z "hashcat-${HASHCAT_VERSION}"
+# Copy agent binaries + install script.
+COPY --from=builder /src/agent/phatcrack-agent /usr/share/caddy/agent-assets/phatcrack-agent
+COPY --from=builder /src/agent/phatcrack-agent.exe /usr/share/caddy/agent-assets/phatcrack-agent.exe
+COPY agent/install.sh /usr/share/caddy/agent-assets/install.sh
+RUN chmod +x /usr/share/caddy/agent-assets/phatcrack-agent /usr/share/caddy/agent-assets/phatcrack-agent.exe /usr/share/caddy/agent-assets/install.sh
+EXPOSE 80
