@@ -1,4 +1,4 @@
-name: Docker Build & Publish API and Frontend
+name: Docker Build & Publish arm64
 
 on:
   schedule:
@@ -14,7 +14,12 @@ env:
   API_IMAGE_NAME: ${{ github.repository }}/api
   FRONTEND_IMAGE_NAME: ${{ github.repository }}/frontend
   AGENT_SERVER_IMAGE_NAME: ${{ github.repository }}/agent-server
-
+  # Build natively for arm64 (this fork's purpose). GitHub-hosted runners are
+  # amd64, so buildx uses its registered binfmt/qemu emulation for the arm64
+  # target. If a self-hosted arm64 runner is available, use
+  #   runs-on: [self-hosted, linux, arm64]
+  # and remove the `platforms` input to build natively without emulation.
+  PLATFORMS: linux/arm64
 
 jobs:
   build:
@@ -60,7 +65,7 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.API_IMAGE_NAME }}
 
-      - name: Build and push API Docker image
+      - name: Build and push API Docker image (arm64)
         id: build-and-push-api
         uses: docker/build-push-action@64c9b141502b80dbbd71e008a0130ad330f480f8
         with:
@@ -69,6 +74,7 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta-api.outputs.tags }}
           labels: ${{ steps.meta-api.outputs.labels }}
+          platforms: ${{ env.PLATFORMS }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -89,7 +95,7 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.FRONTEND_IMAGE_NAME }}
 
-      - name: Build and push frontend Docker image
+      - name: Build and push frontend Docker image (arm64)
         id: build-and-push-frontend
         uses: docker/build-push-action@64c9b141502b80dbbd71e008a0130ad330f480f8
         with:
@@ -98,6 +104,7 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta-frontend.outputs.tags }}
           labels: ${{ steps.meta-frontend.outputs.labels }}
+          platforms: ${{ env.PLATFORMS }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -118,7 +125,7 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.AGENT_SERVER_IMAGE_NAME }}
 
-      - name: Build and push agent server Docker image
+      - name: Build and push agent server Docker image (arm64)
         id: build-and-push-agent
         uses: docker/build-push-action@64c9b141502b80dbbd71e008a0130ad330f480f8
         with:
@@ -127,6 +134,7 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta-agent.outputs.tags }}
           labels: ${{ steps.meta-agent.outputs.labels }}
+          platforms: ${{ env.PLATFORMS }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
